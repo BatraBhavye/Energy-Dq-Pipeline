@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-test-smoke:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: energy_user
+          POSTGRES_PASSWORD: energy_pass
+          POSTGRES_DB: energy_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U energy_user -d energy_db"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: energy_user
+      POSTGRES_PASSWORD: energy_pass
+      POSTGRES_DB: energy_db
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run ruff lint check
+        run: ruff check .
+
+      - name: Validate Airflow DAG syntax
+        run: python airflow/dags/energy_pipeline.py
+
+      - name: Initialize PostgreSQL schemas and tables
+        run: |
+          python -c "
+          from pathlib import Path
+          import os, psycopg2
+          conn = psycopg2.connect(
+              host=os.environ['POSTGRES_HOST'],
+              port=int(os.environ['POSTGRES_PORT']),
+              user=os.environ['POSTGRES_USER'],
+              password=os.environ['POSTGRES_PASSWORD'],
+              dbname=os.environ['POSTGRES_DB'],
+          )
+          with conn, conn.cursor() as cur:
+              cur.execute(Path('sql/ddl/01_init_schemas.sql').read_text(encoding='utf-8'))
+              cur.execute(Path('sql/ddl/02_tables.sql').read_text(encoding='utf-8'))
+          conn.close()
+          "
+
+      - name: Generate synthetic dataset and fault-injection samples
+        run: |
+          python -c "
+          from datetime import datetime, timedelta
+          from pathlib import Path
+          Path('data').mkdir(exist_ok=True)
+          start = datetime(2007, 5, 1, 0, 0, 0)
+          lines = ['Date;Time;Global_active_power;Global_reactive_power;Voltage;Global_intensity;Sub_metering_1;Sub_metering_2;Sub_metering_3']
+          for i in range(10000):
+              ts = start + timedelta(minutes=i)
+              gap = '6.000' if i % 200 == 100 else '1.200'
+              lines.append(f'{ts:%d/%m/%Y};{ts:%H:%M:%S};{gap};0.120;238.500;5.000;1.000;0.000;5.000')
+          Path('data/household_power_consumption.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+          "
+          python src/tools/inject_faults.py
+
+      - name: Run pytest suite
+        run: pytest -v
+
+      - name: Run end-to-end smoke pipeline
+        run: |
+          python src/extract/load_raw.py data/synthetic_corrupted.txt
+          python src/quality/checks.py
+          python src/transform/clean.py
+          python -c "
+          from pathlib import Path
+          import os, psycopg2
+          conn = psycopg2.connect(
+              host=os.environ['POSTGRES_HOST'],
+              port=int(os.environ['POSTGRES_PORT']),
+              user=os.environ['POSTGRES_USER'],
+              password=os.environ['POSTGRES_PASSWORD'],
+              dbname=os.environ['POSTGRES_DB'],
+          )
+          with conn, conn.cursor() as cur:
+              cur.execute(Path('sql/analytics/01_views.sql').read_text(encoding='utf-8'))
+              cur.execute(Path('sql/analytics/02_indexes.sql').read_text(encoding='utf-8'))
+              for view in (
+                  'analytics.v_monthly_mom_consumption',
+                  'analytics.v_rolling_7d_avg',
+                  'analytics.v_peak_hour_per_month',
+                  'analytics.v_anomalies_3sigma',
+                  'analytics.v_weekday_vs_weekend',
+                  'analytics.v_sub_meter_share',
+                  'analytics.v_dq_trends',
+              ):
+                  cur.execute(f'SELECT COUNT(*) FROM {view};')
+                  cnt = cur.fetchone()[0]
+                  assert cnt > 0, f'{view} returned 0 rows'
+                  print(f'{view}: {cnt} rows')
+          conn.close()
+          "

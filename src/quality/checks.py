@@ -289,7 +289,10 @@ def check_sub_meter_consistency(cur: PgCursor, config: DQConfig) -> CheckResult:
         "sub_metering_2",
         "sub_metering_3",
     )
-    all_castable = " AND ".join(f"{col} ~ '{NUMERIC_REGEX}'" for col in required_cols)
+    all_castable = " AND ".join(
+        f"({col} ~ '{NUMERIC_REGEX}' AND {col}::NUMERIC >= 0)"
+        for col in required_cols
+    )
     cur.execute(
         f"""
         SELECT

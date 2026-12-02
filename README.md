@@ -124,11 +124,22 @@ python airflow/dags/energy_pipeline.py
 
 ## Dashboard (Power BI)
 
-Connect Power BI Desktop to `localhost:5432` (`energy_db`) using the `analytics.*` views to populate the three reporting pages. Exported screenshots can be placed at the paths below:
+Connect Power BI Desktop to `localhost:5432` (`energy_db`) using the `analytics.*` views and `dq.check_results` to populate the three reporting pages:
 
-1. **Overview (`docs/dashboard_overview.png`)**: KPI cards for total active consumption (kWh), latest DQ score (`99.7445`), clean vs. rejected row counts, and sub-meter share (`analytics.v_sub_meter_share`).
-2. **Consumption Trends (`docs/dashboard_trends.png`)**: Monthly MoM consumption (`analytics.v_monthly_mom_consumption`), 7-day rolling average (`analytics.v_rolling_7d_avg`), weekday vs. weekend hourly profiles (`analytics.v_weekday_vs_weekend`), peak hours (`analytics.v_peak_hour_per_month`), and 3-sigma anomalies (`analytics.v_anomalies_3sigma`).
-3. **Data Quality (`docs/dashboard_data_quality.png`)**: Per-run quality scores, check status breakdown (`dq.check_results`), rejection rule distribution (`dq.rejected_rows`), and monthly missing-data rates (`analytics.v_dq_trends`).
+### 1. Overview
+KPI cards for total active consumption (37.28K kWh), 3-sigma anomalies (75.83K), and weighted DQ score (99.74), alongside monthly consumption and 7-day rolling average trends.
+
+![Overview Dashboard](docs/dashboard_overview.png)
+
+### 2. Consumption Trends
+Weekday vs. weekend hourly load profiles, sub-meter energy share (Kitchen, Laundry, HVAC, Unmetered), and monthly peak-hour breakdown.
+
+![Consumption Trends Dashboard](docs/dashboard_trends.png)
+
+### 3. Data Quality
+Per-run weighted quality score, total rejected rows (27K), 7-check status summary table, monthly missing-data rate spikes, and failure counts by rule.
+
+![Data Quality Dashboard](docs/dashboard_data_quality.png)
 
 ---
 
